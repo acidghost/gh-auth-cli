@@ -20,9 +20,9 @@ func newLoginCommand() *cobra.Command {
 
 func runLogin(command *cobra.Command, _ []string) error {
 	ctx := command.Context()
-	cfg, err := store.LoadConfig()
+	cfg, err := loadUserConfig()
 	if err != nil {
-		return configureHint(err)
+		return err
 	}
 	logger := zerolog.Ctx(ctx)
 	logger.Info().Str("profile_id", cfg.ProfileID).Msg("starting GitHub authorization")

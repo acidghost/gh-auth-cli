@@ -14,9 +14,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const (
+	tokenFormatRaw       = "raw"
+	tokenFormatBasicAuth = "basic-auth"
+)
+
 type tokenOptions struct {
 	minValidity    time.Duration
 	nonInteractive bool
+	tokenType      string
+	format         string
 }
 
 func newTokenCommand() *cobra.Command {
@@ -31,6 +38,8 @@ func newTokenCommand() *cobra.Command {
 	}
 	command.Flags().DurationVar(&options.minValidity, "min-validity", 20*time.Minute, "minimum required access-token lifetime")
 	command.Flags().BoolVar(&options.nonInteractive, "non-interactive", false, "fail instead of starting an interactive login (currently always enabled)")
+	command.Flags().StringVar(&options.tokenType, "type", userTokenType, "access token type: user or installation")
+	command.Flags().StringVar(&options.format, "format", tokenFormatRaw, "output format: raw token or basic-auth (x-access-token:<token>)")
 	return command
 }
 
@@ -38,10 +47,19 @@ func runToken(command *cobra.Command, options tokenOptions) error {
 	if options.minValidity < 0 {
 		return errors.New("min-validity must not be negative")
 	}
+	if err := validateTokenType(options.tokenType); err != nil {
+		return err
+	}
+	if options.format != tokenFormatRaw && options.format != tokenFormatBasicAuth {
+		return fmt.Errorf("invalid --format %q: expected raw or basic-auth", options.format)
+	}
+	if options.tokenType == installationTokenType {
+		return runInstallationToken(command, options)
+	}
 	ctx := command.Context()
-	cfg, err := store.LoadConfig()
+	cfg, err := loadUserConfig()
 	if err != nil {
-		return configureHint(err)
+		return err
 	}
 	if cfg.ActiveUserID == 0 {
 		return errors.New("not authenticated; run `gh-auth-cli login`")
@@ -88,6 +106,13 @@ func runToken(command *cobra.Command, options tokenOptions) error {
 		Bool("refreshed", refreshed).
 		Time("access_expires_at", token.AccessExpiresAt).
 		Msg("serving GitHub access token")
-	_, err = io.WriteString(command.OutOrStdout(), token.AccessToken+"\n")
+	return writeAccessToken(command.OutOrStdout(), token.AccessToken, options.format)
+}
+
+func writeAccessToken(out io.Writer, token, format string) error {
+	if format == tokenFormatBasicAuth {
+		token = "x-access-token:" + token
+	}
+	_, err := io.WriteString(out, token+"\n")
 	return err
 }

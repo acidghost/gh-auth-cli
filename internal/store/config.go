@@ -15,13 +15,15 @@ const configVersion = 1
 var ErrNotConfigured = errors.New("gh-auth-cli is not configured")
 
 type Config struct {
-	Version      int    `json:"version"`
-	ProfileID    string `json:"profile_id"`
-	GitHubHost   string `json:"github_host"`
-	ClientID     string `json:"client_id"`
-	CallbackURL  string `json:"callback_url"`
-	ActiveUserID int64  `json:"active_user_id,omitempty"`
-	ActiveLogin  string `json:"active_login,omitempty"`
+	Version        int    `json:"version"`
+	ProfileID      string `json:"profile_id"`
+	GitHubHost     string `json:"github_host"`
+	ClientID       string `json:"client_id,omitempty"`
+	CallbackURL    string `json:"callback_url,omitempty"`
+	ActiveUserID   int64  `json:"active_user_id,omitempty"`
+	ActiveLogin    string `json:"active_login,omitempty"`
+	AppID          int64  `json:"app_id,omitempty"`
+	InstallationID int64  `json:"installation_id,omitempty"`
 }
 
 func DefaultConfig(clientID, callbackURL string) (*Config, error) {
@@ -63,7 +65,10 @@ func LoadConfig() (*Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
-	if cfg.Version != configVersion || cfg.ProfileID == "" || cfg.ClientID == "" || cfg.CallbackURL == "" {
+	if cfg.Version != configVersion || cfg.ProfileID == "" ||
+		(cfg.ClientID == "") != (cfg.CallbackURL == "") ||
+		(cfg.AppID == 0) != (cfg.InstallationID == 0) || cfg.AppID < 0 || cfg.InstallationID < 0 ||
+		(cfg.ClientID == "" && cfg.AppID == 0) || (cfg.ActiveUserID != 0 && cfg.ClientID == "") {
 		return nil, errors.New("config is invalid or uses an unsupported version")
 	}
 	return &cfg, nil
