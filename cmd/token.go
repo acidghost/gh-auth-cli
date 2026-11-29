@@ -17,6 +17,7 @@ import (
 type tokenOptions struct {
 	minValidity    time.Duration
 	nonInteractive bool
+	tokenType      string
 }
 
 func newTokenCommand() *cobra.Command {
@@ -31,6 +32,7 @@ func newTokenCommand() *cobra.Command {
 	}
 	command.Flags().DurationVar(&options.minValidity, "min-validity", 20*time.Minute, "minimum required access-token lifetime")
 	command.Flags().BoolVar(&options.nonInteractive, "non-interactive", false, "fail instead of starting an interactive login (currently always enabled)")
+	command.Flags().StringVar(&options.tokenType, "type", userTokenType, "access token type: user or installation")
 	return command
 }
 
@@ -38,10 +40,16 @@ func runToken(command *cobra.Command, options tokenOptions) error {
 	if options.minValidity < 0 {
 		return errors.New("min-validity must not be negative")
 	}
+	if err := validateTokenType(options.tokenType); err != nil {
+		return err
+	}
+	if options.tokenType == installationTokenType {
+		return runInstallationToken(command, options.minValidity)
+	}
 	ctx := command.Context()
-	cfg, err := store.LoadConfig()
+	cfg, err := loadUserConfig()
 	if err != nil {
-		return configureHint(err)
+		return err
 	}
 	if cfg.ActiveUserID == 0 {
 		return errors.New("not authenticated; run `gh-auth-cli login`")

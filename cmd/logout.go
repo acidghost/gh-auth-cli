@@ -4,30 +4,45 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/acidghost/gh-auth-cli/internal/lock"
 	"github.com/acidghost/gh-auth-cli/internal/store"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 )
 
 type logoutOptions struct {
-	all bool
+	all       bool
+	tokenType string
 }
 
 func newLogoutCommand() *cobra.Command {
 	options := logoutOptions{}
 	command := &cobra.Command{
 		Use:   "logout",
-		Short: "Delete the active user's stored authentication",
+		Short: "Delete stored GitHub authentication",
 		Args:  cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			return runLogout(command, options)
 		},
 	}
-	command.Flags().BoolVar(&options.all, "all", false, "also delete the GitHub App client secret and configuration")
+	command.Flags().StringVar(&options.tokenType, "type", userTokenType, "authentication to remove: user or installation")
+	command.Flags().BoolVar(&options.all, "all", false, "delete all credentials and configuration")
+	command.MarkFlagsMutuallyExclusive("type", "all")
 	return command
 }
 
 func runLogout(command *cobra.Command, options logoutOptions) error {
+	if err := validateTokenType(options.tokenType); err != nil {
+		return err
+	}
+	removeInstallation := options.tokenType == installationTokenType || options.all
+	if removeInstallation {
+		installationLock, err := lock.Acquire(installationLockName)
+		if err != nil {
+			return err
+		}
+		defer installationLock.Close()
+	}
 	ctx := command.Context()
 	cfg, err := store.LoadConfig()
 	if errors.Is(err, store.ErrNotConfigured) {
@@ -36,6 +51,19 @@ func runLogout(command *cobra.Command, options logoutOptions) error {
 	}
 	if err != nil {
 		return err
+	}
+	if removeInstallation && cfg.AppID != 0 {
+		if err := store.DeleteInstallationToken(cfg.ProfileID); err != nil {
+			return err
+		}
+		if err := store.DeleteAppPrivateKey(cfg.ProfileID); err != nil {
+			return err
+		}
+	}
+	if options.tokenType == installationTokenType {
+		zerolog.Ctx(ctx).Info().Msg("GitHub installation credentials removed")
+		fmt.Fprintln(command.ErrOrStderr(), "GitHub installation credentials removed.")
+		return nil
 	}
 	loggedOutUserID := cfg.ActiveUserID
 	if loggedOutUserID != 0 {

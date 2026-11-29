@@ -21,7 +21,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const flowTimeout = 5 * time.Minute
+const (
+	flowTimeout       = 5 * time.Minute
+	tokenExpiryBuffer = 30 * time.Second
+)
 
 type callbackResult struct {
 	code string
@@ -156,7 +159,7 @@ func Usable(token *store.StoredToken, minValidity time.Duration) bool {
 	if token.AccessExpiresAt.IsZero() {
 		return true
 	}
-	return token.AccessExpiresAt.After(time.Now().Add(minValidity + 30*time.Second))
+	return time.Until(token.AccessExpiresAt.Add(-tokenExpiryBuffer)) > minValidity
 }
 
 func oauthConfig(cfg *store.Config, clientSecret string) *oauth2.Config {
