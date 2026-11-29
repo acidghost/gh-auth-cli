@@ -66,8 +66,12 @@ func TestInstallationCredentials(t *testing.T) {
 	check(privatePEM, "", "", configure...)
 	check("", "", "configure --client-id", "login")
 	check("", "", "configure --client-id", "token")
+	check("", "", "invalid --format", "token", "--type", "installation", "--format", "unknown")
+	if requests != 0 {
+		t.Fatal("invalid output format should not mint a token")
+	}
+	check("", "x-access-token:"+installationToken+"\n", "", "token", "--type", "installation", "--format", "basic-auth")
 	check("", installationToken+"\n", "", "token", "--type", "installation", "--non-interactive")
-	check("", installationToken+"\n", "", "token", "--type", "installation")
 	if requests != 1 {
 		t.Fatalf("mint requests = %d, want 1", requests)
 	}
@@ -87,7 +91,8 @@ func TestInstallationCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("", userToken+"\n", "", "token")
-	check("", userToken+"\n", "", "token", "--type", "user")
+	check("", userToken+"\n", "", "token", "--type", "user", "--format", "raw")
+	check("", "x-access-token:"+userToken+"\n", "", "token", "--format", "basic-auth")
 	status, err := invokeAuthCommand(ctx, "", "status")
 	if err != nil {
 		t.Fatal(err)

@@ -3,8 +3,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
-	"time"
 
 	"github.com/acidghost/gh-auth-cli/internal/auth"
 	"github.com/acidghost/gh-auth-cli/internal/lock"
@@ -26,7 +24,7 @@ func appPrivateKeyHint(err error) error {
 	return err
 }
 
-func runInstallationToken(command *cobra.Command, minValidity time.Duration) error {
+func runInstallationToken(command *cobra.Command, options tokenOptions) error {
 	installationLock, err := lock.Acquire(installationLockName)
 	if err != nil {
 		return err
@@ -50,7 +48,7 @@ func runInstallationToken(command *cobra.Command, minValidity time.Duration) err
 	if err != nil && !errors.Is(err, store.ErrSecretNotFound) {
 		return err
 	}
-	minted := token == nil || !auth.InstallationTokenUsable(token, minValidity)
+	minted := token == nil || !auth.InstallationTokenUsable(token, options.minValidity)
 	if minted {
 		privateKey, err := store.GetAppPrivateKey(cfg.ProfileID)
 		if err != nil {
@@ -61,8 +59,8 @@ func runInstallationToken(command *cobra.Command, minValidity time.Duration) err
 		if err != nil {
 			return err
 		}
-		if !auth.InstallationTokenUsable(token, minValidity) {
-			return fmt.Errorf("new GitHub installation token does not meet --min-validity %s", minValidity)
+		if !auth.InstallationTokenUsable(token, options.minValidity) {
+			return fmt.Errorf("new GitHub installation token does not meet --min-validity %s", options.minValidity)
 		}
 		if err := store.SetInstallationToken(cfg, token); err != nil {
 			return err
@@ -70,6 +68,5 @@ func runInstallationToken(command *cobra.Command, minValidity time.Duration) err
 	}
 	logger.Info().Int64("installation_id", cfg.InstallationID).Bool("minted", minted).
 		Time("access_expires_at", token.ExpiresAt).Msg("serving GitHub installation token")
-	_, err = io.WriteString(command.OutOrStdout(), token.AccessToken+"\n")
-	return err
+	return writeAccessToken(command.OutOrStdout(), token.AccessToken, options.format)
 }

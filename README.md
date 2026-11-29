@@ -83,7 +83,7 @@ Authenticate in the browser using authorization-code flow with PKCE:
 gh-auth-cli login
 ```
 
-Print the user token. `token` writes only the token and a newline to stdout; errors go to stderr:
+Print the user token. By default, `token` writes only the raw token and a newline to stdout; errors go to stderr:
 
 ```bash
 gh-auth-cli token --non-interactive --min-validity 20m
@@ -137,6 +137,14 @@ A minimal custom credential route is available at [`examples/nono-profile.json`]
 For the example's user-token flow, run `gh-auth-cli login` before starting `nono`. To use an installation token instead, add `--type installation` to the capture command and remove the `/user` rule, which requires a user token. The `token` command never initiates an interactive login.
 
 The 20-minute minimum validity is longer than the example's 15-minute capture cache, preventing `nono` from caching a token past its expiration.
+
+For Git over HTTPS, give the `https://github.com` route its own `cmd://github-git` capture and set `inject_mode` to `basic_auth`:
+
+```bash
+gh-auth-cli token --type installation --format basic-auth --min-validity 20m
+```
+
+`--format basic-auth` emits `x-access-token:<token>` plus a newline. `nono` adds the `Basic` scheme and base64-encodes the credentials, so no `credential_format` is needed. Keep the API route on the default raw format.
 
 ## Security model and MVP limitations
 
