@@ -52,7 +52,8 @@ func runLogout(command *cobra.Command, options logoutOptions) error {
 	if err != nil {
 		return err
 	}
-	if removeInstallation && cfg.AppID != 0 {
+	// A failed configure can leave keyring entries even without a saved app ID.
+	if removeInstallation {
 		if err := store.DeleteInstallationToken(cfg.ProfileID); err != nil {
 			return err
 		}
