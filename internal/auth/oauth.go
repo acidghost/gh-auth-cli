@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -36,8 +37,46 @@ type githubUser struct {
 	Login string `json:"login"`
 }
 
-func Login(ctx context.Context, cfg *store.Config, clientSecret string) (*store.StoredToken, error) {
-	listenAddr, callbackPath, err := validateCallbackURL(cfg.CallbackURL)
+type githubAuthorization struct {
+	token      *oauth2.Token
+	user       *githubUser
+	receivedAt time.Time
+}
+
+func Login(ctx context.Context, cfg *store.Config, clientSecret string, output io.Writer) (*store.StoredToken, error) {
+	authorized, err := authorizeGitHub(ctx, oauthConfig(cfg, clientSecret), "GitHub App", output)
+	if err != nil {
+		return nil, err
+	}
+	return storedToken(authorized.token, authorized.receivedAt, cfg.GitHubHost, authorized.user, time.Time{}), nil
+}
+
+func LoginOAuthApp(ctx context.Context, cfg *store.OAuthAppConfig, clientSecret string, output io.Writer) (*store.OAuthAppToken, error) {
+	oauthCfg := githubOAuthConfig(cfg.ClientID, clientSecret, cfg.CallbackURL)
+	oauthCfg.Scopes = cfg.Scopes
+	authorized, err := authorizeGitHub(ctx, oauthCfg, "GitHub OAuth App", output)
+	if err != nil {
+		return nil, err
+	}
+	expiry := authorized.token.Expiry
+	if expiry.IsZero() {
+		// x/oauth2 uses zero Expiry both for an absent lifetime and for expires_in=0.
+		switch authorized.token.Extra("expires_in") {
+		case nil, "":
+		case float64(0), int64(0), "0":
+			expiry = authorized.receivedAt
+		default:
+			return nil, errors.New("GitHub returned an invalid OAuth App token lifetime")
+		}
+	}
+	return &store.OAuthAppToken{
+		ClientID: cfg.ClientID, AccessToken: authorized.token.AccessToken, ExpiresAt: expiry,
+		UserID: authorized.user.ID, Login: authorized.user.Login,
+	}, nil
+}
+
+func authorizeGitHub(ctx context.Context, oauthCfg *oauth2.Config, appName string, output io.Writer) (*githubAuthorization, error) {
+	listenAddr, callbackPath, err := validateCallbackURL(oauthCfg.RedirectURL)
 	if err != nil {
 		return nil, err
 	}
@@ -51,56 +90,43 @@ func Login(ctx context.Context, cfg *store.Config, clientSecret string) (*store.
 
 	state := oauth2.GenerateVerifier()
 	verifier := oauth2.GenerateVerifier()
-	oauthCfg := oauthConfig(cfg, clientSecret)
 	authURL := oauthCfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
 
 	result := make(chan callbackResult, 1)
 	var once sync.Once
-	mux := http.NewServeMux()
-	mux.HandleFunc(callbackPath, func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Query().Get("state") != state {
-			http.Error(w, "invalid OAuth state", http.StatusBadRequest)
-			return
-		}
-		var callbackErr error
-		code := req.URL.Query().Get("code")
-		if oauthErr := req.URL.Query().Get("error"); oauthErr != "" {
-			callbackErr = fmt.Errorf("GitHub denied authorization: %s", oauthErr)
-		} else if code == "" {
-			callbackErr = errors.New("OAuth callback did not contain an authorization code")
-		}
-		once.Do(func() { result <- callbackResult{code: code, err: callbackErr} })
-		if callbackErr != nil {
-			http.Error(w, callbackErr.Error(), http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("Authentication complete. You may close this window.\n"))
+	handler := oauthCallback(callbackPath, state, func(received callbackResult) {
+		once.Do(func() { result <- received })
 	})
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	serverErrors := make(chan error, 1)
 	go func() {
 		if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			serverErrors <- serveErr
 		}
 	}()
-
-	fmt.Fprintf(os.Stderr, "Open this URL to authorize the GitHub App:\n%s\n", authURL)
-	logger.Debug().Msg("launching browser for GitHub authorization")
-	if err := openBrowser(authURL); err != nil {
-		logger.Debug().Err(err).Msg("automatic browser launch failed")
-		fmt.Fprintf(os.Stderr, "Could not open a browser automatically: %v\n", err)
-	}
+	defer server.Close()
 
 	flowCtx, cancel := context.WithTimeout(ctx, flowTimeout)
 	defer cancel()
+	// Never forward the token exchange body or the API credential on redirects.
+	client := *oauth2.NewClient(flowCtx, nil)
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	flowCtx = context.WithValue(flowCtx, oauth2.HTTPClient, &client)
+
+	fmt.Fprintf(output, "Open this URL to authorize the %s:\n%s\n", appName, authURL)
+	logger.Debug().Msg("launching browser for GitHub authorization")
+	if err := openBrowser(authURL); err != nil {
+		logger.Debug().Msg("automatic browser launch failed")
+		fmt.Fprintln(output, "Could not open a browser automatically; open the URL above.")
+	}
+
 	var received callbackResult
 	select {
 	case received = <-result:
 	case serveErr := <-serverErrors:
 		return nil, fmt.Errorf("OAuth callback server: %w", serveErr)
 	case <-flowCtx.Done():
-		return nil, errors.New("timed out waiting for GitHub authorization")
+		return nil, fmt.Errorf("wait for GitHub authorization: %w", flowCtx.Err())
 	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer shutdownCancel()
@@ -113,14 +139,57 @@ func Login(ctx context.Context, cfg *store.Config, clientSecret string) (*store.
 	receivedAt := time.Now()
 	token, err := oauthCfg.Exchange(flowCtx, received.code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return nil, fmt.Errorf("exchange authorization code: %w", err)
+		var retrieveErr *oauth2.RetrieveError
+		if errors.As(err, &retrieveErr) && retrieveErr.Response != nil && retrieveErr.Response.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("exchange authorization code: GitHub returned HTTP %d", retrieveErr.Response.StatusCode)
+		}
+		return nil, githubRequestError(flowCtx, "exchange authorization code")
 	}
 	logger.Debug().Time("access_expires_at", token.Expiry).Bool("has_refresh_token", token.RefreshToken != "").Msg("authorization code exchanged")
 	user, err := fetchUser(flowCtx, token)
 	if err != nil {
 		return nil, err
 	}
-	return storedToken(token, receivedAt, cfg.GitHubHost, user, time.Time{}), nil
+	return &githubAuthorization{token: token, user: user, receivedAt: receivedAt}, nil
+}
+
+func oauthCallback(path, state string, report func(callbackResult)) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != path {
+			http.NotFound(w, req)
+			return
+		}
+		if req.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if req.URL.Query().Get("state") != state {
+			http.Error(w, "invalid OAuth state", http.StatusBadRequest)
+			return
+		}
+		var received callbackResult
+		received.code = req.URL.Query().Get("code")
+		if req.URL.Query().Get("error") != "" {
+			received.err = errors.New("GitHub denied authorization")
+		} else if received.code == "" {
+			received.err = errors.New("OAuth callback did not contain an authorization code")
+		}
+		report(received)
+		if received.err != nil {
+			http.Error(w, received.err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("Authorization received. You may close this window.\n"))
+	}
+}
+
+func githubRequestError(ctx context.Context, operation string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	return fmt.Errorf("%s: GitHub request failed", operation)
 }
 
 func Refresh(ctx context.Context, cfg *store.Config, clientSecret string, current *store.StoredToken) (*store.StoredToken, error) {
@@ -153,20 +222,26 @@ func Refresh(ctx context.Context, cfg *store.Config, clientSecret string, curren
 }
 
 func Usable(token *store.StoredToken, minValidity time.Duration) bool {
-	if token.AccessToken == "" {
-		return false
-	}
-	if token.AccessExpiresAt.IsZero() {
-		return true
-	}
-	return time.Until(token.AccessExpiresAt.Add(-tokenExpiryBuffer)) > minValidity
+	return token.AccessToken != "" && expiryUsable(token.AccessExpiresAt, minValidity)
+}
+
+func OAuthAppTokenUsable(token *store.OAuthAppToken, minValidity time.Duration) bool {
+	return token.AccessToken != "" && expiryUsable(token.ExpiresAt, minValidity)
+}
+
+func expiryUsable(expiry time.Time, minValidity time.Duration) bool {
+	return expiry.IsZero() || time.Until(expiry.Add(-tokenExpiryBuffer)) > minValidity
 }
 
 func oauthConfig(cfg *store.Config, clientSecret string) *oauth2.Config {
+	return githubOAuthConfig(cfg.ClientID, clientSecret, cfg.CallbackURL)
+}
+
+func githubOAuthConfig(clientID, clientSecret, callbackURL string) *oauth2.Config {
 	return &oauth2.Config{
-		ClientID:     cfg.ClientID,
+		ClientID:     clientID,
 		ClientSecret: clientSecret,
-		RedirectURL:  cfg.CallbackURL,
+		RedirectURL:  callbackURL,
 		Endpoint: oauth2.Endpoint{
 			AuthURL: "https://github.com/login/oauth/authorize",
 			// #nosec G101 -- this is a public OAuth endpoint, not a credential.
@@ -186,15 +261,15 @@ func fetchUser(ctx context.Context, token *oauth2.Token) (*githubUser, error) {
 	req.Header.Set("User-Agent", "gh-auth-cli")
 	response, err := oauth2.NewClient(ctx, oauth2.StaticTokenSource(token)).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("get authenticated GitHub user: %w", err)
+		return nil, githubRequestError(ctx, "get authenticated GitHub user")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("get authenticated GitHub user: GitHub returned %s", response.Status)
+		return nil, fmt.Errorf("get authenticated GitHub user: GitHub returned HTTP %d", response.StatusCode)
 	}
 	var user githubUser
 	if err := json.NewDecoder(response.Body).Decode(&user); err != nil {
-		return nil, fmt.Errorf("decode authenticated GitHub user: %w", err)
+		return nil, errors.New("decode authenticated GitHub user: invalid JSON response")
 	}
 	if user.ID == 0 || user.Login == "" {
 		return nil, errors.New("GitHub returned an invalid user identity")

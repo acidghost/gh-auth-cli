@@ -1,6 +1,9 @@
 package auth
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,5 +61,30 @@ func TestDurationExpiry(t *testing.T) {
 	}
 	if got := durationExpiry("invalid", received); !got.IsZero() {
 		t.Fatalf("durationExpiry(invalid) = %s, want zero", got)
+	}
+}
+
+func TestOAuthCallback(t *testing.T) {
+	t.Parallel()
+	const privateError = "private-upstream-error"
+	var received []callbackResult
+	handler := oauthCallback("/callback", "expected", func(result callbackResult) {
+		received = append(received, result)
+	})
+	request := func(query string) *httptest.ResponseRecorder {
+		out := httptest.NewRecorder()
+		handler(out, httptest.NewRequest(http.MethodGet, "/callback?"+query, nil))
+		return out
+	}
+	if out := request("state=wrong&code=example"); out.Code != http.StatusBadRequest || len(received) != 0 {
+		t.Fatal("wrong state must not reach the token exchange")
+	}
+	out := request("state=expected&error=" + privateError)
+	if out.Code != http.StatusBadRequest || len(received) != 1 || received[0].err == nil ||
+		strings.Contains(out.Body.String(), privateError) || strings.Contains(received[0].err.Error(), privateError) {
+		t.Fatal("callback should report denial without exposing the upstream error")
+	}
+	if out := request("state=expected&code=example"); out.Code != http.StatusOK || len(received) != 2 || received[1].code != "example" || received[1].err != nil {
+		t.Fatal("valid state should report the authorization code")
 	}
 }

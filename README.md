@@ -1,8 +1,8 @@
 # gh-auth-cli
 
-A small host-side credential provider that prints GitHub App user or installation access tokens for [`nono`](https://github.com/nolabs-ai/nono) CLI Command Capture (`cmd://`).
+A small host-side credential provider that prints GitHub App user tokens, GitHub App installation tokens, or GitHub OAuth App access tokens for [`nono`](https://github.com/nolabs-ai/nono) CLI Command Capture (`cmd://`).
 
-This is an MVP for GitHub.com on macOS and Linux. It stores app secrets and access tokens in the operating-system keyring; the plaintext config contains identifiers and account metadata only.
+This is an MVP for GitHub.com on macOS and Linux. It stores app secrets and access tokens in the operating-system keyring; the plaintext config contains only non-secret app settings and account metadata.
 
 ## GitHub App setup
 
@@ -10,6 +10,12 @@ Create a GitHub App under **Settings → Developer settings → GitHub Apps**. G
 
 - **User tokens** act as you, limited by both your access and the app's permissions and installations. Set the callback URL to `http://127.0.0.1:17836/callback`, enable expiring user authorization tokens (recommended), and generate a client secret. Use the app's **Client ID**, not the numeric App ID.
 - **Installation tokens** act as the app on a specific installation, without a user login. Generate an app private key and note the numeric **App ID** and **Installation ID**. The installation ID is at the end of the URL when you open the installed app's settings on GitHub.
+
+## GitHub OAuth App setup
+
+Register a separate **OAuth App** under **Settings → Developer settings → OAuth Apps**. Set its authorization callback URL to `http://127.0.0.1:17836/callback`, then generate a client secret. This does not reuse an existing `gh` login.
+
+An OAuth App acts as the signed-in user and uses [OAuth scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps), not GitHub App installation permissions. Request the narrowest scopes you need. For example, `repo` can grant access to repositories beyond a particular GitHub App installation.
 
 ## Install a release
 
@@ -104,16 +110,29 @@ There is no `login` step. The CLI mints installation tokens on demand and reuses
 
 To configure both types in one call, use `--private-key-file` so stdin remains available for the client secret. To replace a stored key, run `configure --private-key-stdin < new.private-key.pem`; the CLI reuses the saved IDs and clears the cached token.
 
+### OAuth App tokens
+
+```bash
+gh-auth-cli configure --type oauth --client-id <oauth-app-client-id> --scope read:user
+gh-auth-cli login --type oauth
+gh-auth-cli token --type oauth --non-interactive --min-validity 20m
+```
+
+The client-secret prompt does not echo; use `--client-secret-stdin` for automation. Repeat `--scope` for multiple scopes. New configurations default to `read:user`; reconfiguring without `--scope` keeps the saved scopes. To change the client ID or scopes while signed in, run `gh-auth-cli logout --type oauth` first. Bare `token` and `login` still select GitHub App user authentication.
+
+Capture uses the stored OAuth token without contacting GitHub, opening a browser, or refreshing. `--min-validity` applies only when GitHub reports an expiry. `status` shows when expiry was not reported; this is not a guarantee against revocation. After revocation or a GitHub `401` due to an invalid token, authorize again and clear the `nono` capture cache (or restart `nono`). You may need to reauthorize the OAuth App in GitHub settings to change an existing grant.
+
 ### Status and logout
 
 ```bash
-gh-auth-cli status                      # show both types without revealing secrets
+gh-auth-cli status                      # show all types without revealing secrets
 gh-auth-cli logout                      # remove the current user token only
 gh-auth-cli logout --type installation  # remove the installation token and key, keeping the IDs
+gh-auth-cli logout --type oauth         # remove the OAuth App token, keeping its configuration
 gh-auth-cli logout --all                # remove all local credentials and configuration
 ```
 
-Logout is local; it does not revoke issued tokens on GitHub. Configuration is stored at the platform user config location under `gh-auth-cli/config.json`. Secrets use keyring service `gh-auth-cli`.
+Logout is local; it does not revoke issued tokens on GitHub. Configuration is stored at the platform user config location under `gh-auth-cli/config.json`. Secrets use keyring service `gh-auth-cli`. Configuring an OAuth App upgrades the config format; older binaries cannot read the upgraded file.
 
 ## Logging
 
@@ -134,9 +153,9 @@ Other zerolog levels such as `warn` and `error` are also accepted. Tokens, app p
 
 A minimal custom credential route is available at [`examples/nono-profile.json`](examples/nono-profile.json):
 
-For the example's user-token flow, run `gh-auth-cli login` before starting `nono`. To use an installation token instead, add `--type installation` to the capture command and remove the `/user` rule, which requires a user token. The `token` command never initiates an interactive login.
+For the example's user-token flow, run `gh-auth-cli login` before starting `nono`. To use an installation token instead, add `--type installation` to the capture command and remove the `/user` rule, which requires a user token. For an OAuth App token, run `gh-auth-cli login --type oauth` and add `--type oauth` to the capture command. Keep the existing endpoint rules. The `token` command never initiates an interactive login.
 
-The 20-minute minimum validity is longer than the example's 15-minute capture cache, preventing `nono` from caching a token past its expiration.
+For tokens with a reported expiry, the 20-minute minimum validity is longer than the example’s 15-minute capture cache. The cache is not invalidated when an OAuth App token is revoked.
 
 For Git over HTTPS, give the `https://github.com` route its own `cmd://github-git` capture and set `inject_mode` to `basic_auth`:
 
@@ -154,6 +173,6 @@ gh-auth-cli token --type installation --format basic-auth --min-validity 20m
 - The callback listener binds only to the configured loopback address and waits for a state-matching callback.
 - User-token refresh and installation-token minting use file locks to avoid duplicate requests from concurrent captures.
 - The config file is created with mode `0600`; its directory uses `0700`.
-- GitHub App permissions, app installation scope, and `nono` endpoint rules are the actual authorization boundary. GitHub App user tokens do not gain narrower permissions from OAuth scopes.
-- This MVP supports one GitHub.com app, one active GitHub user account, and one configured installation. It does not support GitHub Enterprise, multiple profiles, revocation through GitHub, device flow, or policy generation.
+- GitHub App permissions and installation scope limit GitHub App tokens; OAuth scopes and the user’s access limit OAuth App tokens. Keep `nono` endpoint rules narrow in either case. GitHub App user tokens do not gain narrower permissions from OAuth scopes.
+- On GitHub.com, the CLI supports one GitHub App with a user account and/or installation, plus one OAuth App with a separate user login. It does not support GitHub Enterprise, multiple profiles, revocation through GitHub, device flow, or policy generation.
 - If GitHub rotates a refresh token but keyring persistence fails, run `gh-auth-cli login` again before the returned access token expires.

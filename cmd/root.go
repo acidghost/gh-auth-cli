@@ -15,7 +15,7 @@ type BuildInfo struct {
 func NewRootCommand(build BuildInfo) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "gh-auth-cli",
-		Short:         "Authenticate to GitHub through a personal GitHub App",
+		Short:         "Supply GitHub credentials from a GitHub App or OAuth App",
 		Version:       build.Version,
 		SilenceErrors: true,
 		SilenceUsage:  true,

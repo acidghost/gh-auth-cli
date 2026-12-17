@@ -69,17 +69,9 @@ func GetInstallationToken(cfg *Config) (*InstallationToken, error) {
 }
 
 func DeleteInstallationToken(profileID string) error {
-	return deleteInstallationSecret("installation token", "installation-token:"+profileID)
+	return deleteKeyringSecret("installation token", "installation-token:"+profileID)
 }
 
 func DeleteAppPrivateKey(profileID string) error {
-	return deleteInstallationSecret("app private key", "app-private-key:"+profileID)
-}
-
-func deleteInstallationSecret(label, account string) error {
-	err := keyring.Delete(keyringService, account)
-	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-		return fmt.Errorf("delete %s from keyring: %w", label, err)
-	}
-	return nil
+	return deleteKeyringSecret("app private key", "app-private-key:"+profileID)
 }

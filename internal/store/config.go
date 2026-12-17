@@ -10,20 +10,24 @@ import (
 	"path/filepath"
 )
 
-const configVersion = 1
+const (
+	configVersion      = 1
+	oauthConfigVersion = 2
+)
 
 var ErrNotConfigured = errors.New("gh-auth-cli is not configured")
 
 type Config struct {
-	Version        int    `json:"version"`
-	ProfileID      string `json:"profile_id"`
-	GitHubHost     string `json:"github_host"`
-	ClientID       string `json:"client_id,omitempty"`
-	CallbackURL    string `json:"callback_url,omitempty"`
-	ActiveUserID   int64  `json:"active_user_id,omitempty"`
-	ActiveLogin    string `json:"active_login,omitempty"`
-	AppID          int64  `json:"app_id,omitempty"`
-	InstallationID int64  `json:"installation_id,omitempty"`
+	Version        int             `json:"version"`
+	ProfileID      string          `json:"profile_id"`
+	GitHubHost     string          `json:"github_host"`
+	ClientID       string          `json:"client_id,omitempty"`
+	CallbackURL    string          `json:"callback_url,omitempty"`
+	ActiveUserID   int64           `json:"active_user_id,omitempty"`
+	ActiveLogin    string          `json:"active_login,omitempty"`
+	AppID          int64           `json:"app_id,omitempty"`
+	InstallationID int64           `json:"installation_id,omitempty"`
+	OAuthApp       *OAuthAppConfig `json:"oauth_app,omitempty"`
 }
 
 func DefaultConfig(clientID, callbackURL string) (*Config, error) {
@@ -65,10 +69,17 @@ func LoadConfig() (*Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
-	if cfg.Version != configVersion || cfg.ProfileID == "" ||
+	wantVersion := configVersion
+	if cfg.OAuthApp != nil {
+		wantVersion = oauthConfigVersion
+		if cfg.OAuthApp.ClientID == "" || cfg.OAuthApp.CallbackURL == "" || ValidateOAuthScopes(cfg.OAuthApp.Scopes) != nil {
+			return nil, errors.New("OAuth App configuration is invalid")
+		}
+	}
+	if cfg.Version != wantVersion || cfg.ProfileID == "" ||
 		(cfg.ClientID == "") != (cfg.CallbackURL == "") ||
 		(cfg.AppID == 0) != (cfg.InstallationID == 0) || cfg.AppID < 0 || cfg.InstallationID < 0 ||
-		(cfg.ClientID == "" && cfg.AppID == 0) || (cfg.ActiveUserID != 0 && cfg.ClientID == "") {
+		(cfg.ClientID == "" && cfg.AppID == 0 && cfg.OAuthApp == nil) || (cfg.ActiveUserID != 0 && cfg.ClientID == "") {
 		return nil, errors.New("config is invalid or uses an unsupported version")
 	}
 	return &cfg, nil
@@ -97,6 +108,9 @@ func SaveConfig(cfg *Config) error {
 	// #nosec G302 -- this is a directory and needs its execute bit.
 	if err := os.Chmod(configDir, 0o700); err != nil {
 		return fmt.Errorf("secure config directory: %w", err)
+	}
+	if cfg.OAuthApp != nil {
+		cfg.Version = oauthConfigVersion
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

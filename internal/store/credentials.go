@@ -103,3 +103,11 @@ func DeleteToken(profileID string, userID int64) error {
 	}
 	return nil
 }
+
+func deleteKeyringSecret(label, account string) error {
+	err := keyring.Delete(keyringService, account)
+	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return fmt.Errorf("delete %s from keyring: %w", label, err)
+	}
+	return nil
+}
