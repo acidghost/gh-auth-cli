@@ -25,7 +25,7 @@ func newLogoutCommand() *cobra.Command {
 			return runLogout(command, options)
 		},
 	}
-	command.Flags().StringVar(&options.tokenType, "type", userTokenType, "authentication to remove: user or installation")
+	command.Flags().StringVar(&options.tokenType, "type", userTokenType, "authentication to remove: user, installation, or oauth")
 	command.Flags().BoolVar(&options.all, "all", false, "delete all credentials and configuration")
 	command.MarkFlagsMutuallyExclusive("type", "all")
 	return command
@@ -35,6 +35,14 @@ func runLogout(command *cobra.Command, options logoutOptions) error {
 	if err := validateTokenType(options.tokenType); err != nil {
 		return err
 	}
+	removeOAuth := options.tokenType == oauthTokenType || options.all
+	if removeOAuth {
+		oauthLock, err := lock.Acquire(oauthAppLockName)
+		if err != nil {
+			return err
+		}
+		defer oauthLock.Close()
+	}
 	removeInstallation := options.tokenType == installationTokenType || options.all
 	if removeInstallation {
 		installationLock, err := lock.Acquire(installationLockName)
@@ -43,6 +51,11 @@ func runLogout(command *cobra.Command, options logoutOptions) error {
 		}
 		defer installationLock.Close()
 	}
+	configLock, err := lock.Acquire(configLockName)
+	if err != nil {
+		return err
+	}
+	defer configLock.Close()
 	ctx := command.Context()
 	cfg, err := store.LoadConfig()
 	if errors.Is(err, store.ErrNotConfigured) {
@@ -51,6 +64,18 @@ func runLogout(command *cobra.Command, options logoutOptions) error {
 	}
 	if err != nil {
 		return err
+	}
+	if removeOAuth {
+		if err := store.DeleteOAuthAppToken(cfg.ProfileID); err != nil {
+			return err
+		}
+		if options.tokenType == oauthTokenType {
+			fmt.Fprintln(command.ErrOrStderr(), "GitHub OAuth App token removed.")
+			return nil
+		}
+		if err := store.DeleteOAuthAppClientSecret(cfg.ProfileID); err != nil {
+			return err
+		}
 	}
 	// A failed configure can leave keyring entries even without a saved app ID.
 	if removeInstallation {
@@ -81,8 +106,8 @@ func runLogout(command *cobra.Command, options logoutOptions) error {
 		if err := store.DeleteConfig(); err != nil {
 			return err
 		}
-		logger.Info().Msg("authentication and GitHub App configuration removed")
-		fmt.Fprintln(command.ErrOrStderr(), "Authentication and GitHub App configuration removed.")
+		logger.Info().Msg("authentication and configuration removed")
+		fmt.Fprintln(command.ErrOrStderr(), "Authentication and configuration removed.")
 		return nil
 	}
 	cfg.ActiveUserID = 0

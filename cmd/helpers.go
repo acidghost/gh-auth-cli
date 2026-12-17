@@ -10,11 +10,12 @@ import (
 const (
 	userTokenType         = "user"
 	installationTokenType = "installation"
+	oauthTokenType        = "oauth"
 )
 
 func validateTokenType(value string) error {
-	if value != userTokenType && value != installationTokenType {
-		return fmt.Errorf("invalid --type %q: expected user or installation", value)
+	if value != userTokenType && value != installationTokenType && value != oauthTokenType {
+		return fmt.Errorf("invalid --type %q: expected user, installation, or oauth", value)
 	}
 	return nil
 }

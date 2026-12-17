@@ -24,7 +24,7 @@ func runStatus(command *cobra.Command, _ []string) error {
 	ctx := command.Context()
 	cfg, err := store.LoadConfig()
 	if errors.Is(err, store.ErrNotConfigured) {
-		return errors.New("not configured; run `gh-auth-cli configure --help` for user and installation setup")
+		return errors.New("not configured; run `gh-auth-cli configure --help` for authentication setup")
 	}
 	if err != nil {
 		return err
@@ -34,7 +34,7 @@ func runStatus(command *cobra.Command, _ []string) error {
 	out := command.OutOrStdout()
 	fmt.Fprintf(out, "GitHub host:  %s\n", cfg.GitHubHost)
 	userErr := showUserStatus(out, logger, cfg)
-	return errors.Join(userErr, showInstallationStatus(out, cfg))
+	return errors.Join(userErr, showInstallationStatus(out, cfg), showOAuthAppStatus(out, cfg))
 }
 
 func showUserStatus(out io.Writer, logger *zerolog.Logger, cfg *store.Config) error {

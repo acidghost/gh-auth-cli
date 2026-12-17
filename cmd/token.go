@@ -38,7 +38,7 @@ func newTokenCommand() *cobra.Command {
 	}
 	command.Flags().DurationVar(&options.minValidity, "min-validity", 20*time.Minute, "minimum required access-token lifetime")
 	command.Flags().BoolVar(&options.nonInteractive, "non-interactive", false, "fail instead of starting an interactive login (currently always enabled)")
-	command.Flags().StringVar(&options.tokenType, "type", userTokenType, "access token type: user or installation")
+	command.Flags().StringVar(&options.tokenType, "type", userTokenType, "access token type: user, installation, or oauth")
 	command.Flags().StringVar(&options.format, "format", tokenFormatRaw, "output format: raw token or basic-auth (x-access-token:<token>)")
 	return command
 }
@@ -53,8 +53,11 @@ func runToken(command *cobra.Command, options tokenOptions) error {
 	if options.format != tokenFormatRaw && options.format != tokenFormatBasicAuth {
 		return fmt.Errorf("invalid --format %q: expected raw or basic-auth", options.format)
 	}
-	if options.tokenType == installationTokenType {
+	switch options.tokenType {
+	case installationTokenType:
 		return runInstallationToken(command, options)
+	case oauthTokenType:
+		return runOAuthAppToken(command, options)
 	}
 	ctx := command.Context()
 	cfg, err := loadUserConfig()
