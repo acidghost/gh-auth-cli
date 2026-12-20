@@ -210,7 +210,11 @@ func Refresh(ctx context.Context, cfg *store.Config, clientSecret string, curren
 	receivedAt := time.Now()
 	fresh, err := oauthConfig(cfg, clientSecret).TokenSource(ctx, old).Token()
 	if err != nil {
-		return nil, fmt.Errorf("refresh GitHub token: %w", err)
+		var retrieveErr *oauth2.RetrieveError
+		if errors.As(err, &retrieveErr) && retrieveErr.Response != nil && retrieveErr.Response.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("refresh GitHub token: GitHub returned HTTP %d; run `gh-auth-cli login` if authorization has expired", retrieveErr.Response.StatusCode)
+		}
+		return nil, fmt.Errorf("%w; run `gh-auth-cli login` if authorization has expired", githubRequestError(ctx, "refresh GitHub token"))
 	}
 	// OAuth servers may omit refresh_token when it has not changed.
 	if fresh.RefreshToken == "" {
