@@ -123,22 +123,22 @@ func runOAuthAppLogin(command *cobra.Command) error {
 	return nil
 }
 
-func runOAuthAppToken(command *cobra.Command, options tokenOptions) error {
+func getOAuthAppAccessToken(minValidity time.Duration) (accessToken, error) {
 	cfg, err := loadOAuthAppConfig()
 	if err != nil {
-		return err
+		return accessToken{}, err
 	}
 	token, err := store.GetOAuthAppToken(cfg)
 	if errors.Is(err, store.ErrSecretNotFound) {
-		return errors.New("no OAuth App token; run `gh-auth-cli login --type oauth`")
+		return accessToken{}, errors.New("no OAuth App token; run `gh-auth-cli login --type oauth`")
 	}
 	if err != nil {
-		return err
+		return accessToken{}, err
 	}
-	if !auth.OAuthAppTokenUsable(token, options.minValidity) {
-		return fmt.Errorf("GitHub OAuth App token does not meet --min-validity %s; run `gh-auth-cli login --type oauth`", options.minValidity)
+	if !auth.OAuthAppTokenUsable(token, minValidity) {
+		return accessToken{}, fmt.Errorf("GitHub OAuth App token does not meet --min-validity %s; run `gh-auth-cli login --type oauth`", minValidity)
 	}
-	return writeAccessToken(command.OutOrStdout(), token.AccessToken, options.format)
+	return accessToken{value: token.AccessToken, login: token.Login}, nil
 }
 
 func showOAuthAppStatus(out io.Writer, cfg *store.Config) error {

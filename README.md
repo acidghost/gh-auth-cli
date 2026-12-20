@@ -1,6 +1,6 @@
 # gh-auth-cli
 
-A small host-side credential provider that prints GitHub App user tokens, GitHub App installation tokens, or GitHub OAuth App access tokens for [`nono`](https://github.com/nolabs-ai/nono) CLI Command Capture (`cmd://`).
+A small host-side credential provider for Git over HTTPS and [`nono`](https://github.com/nolabs-ai/nono) CLI Command Capture (`cmd://`). It serves GitHub App user tokens, GitHub App installation tokens, and GitHub OAuth App access tokens.
 
 This is an MVP for GitHub.com on macOS and Linux. It stores app secrets and access tokens in the operating-system keyring; the plaintext config contains only non-secret app settings and account metadata.
 
@@ -133,6 +133,37 @@ gh-auth-cli logout --all                # remove all local credentials and confi
 ```
 
 Logout is local; it does not revoke issued tokens on GitHub. Configuration is stored at the platform user config location under `gh-auth-cli/config.json`. Secrets use keyring service `gh-auth-cli`. Configuring an OAuth App upgrades the config format; older binaries cannot read the upgraded file.
+
+## Git over HTTPS
+
+Once the CLI can serve your token, run:
+
+```bash
+gh-auth-cli setup-git
+
+# Verify access to a private repository without printing the token:
+git ls-remote https://github.com/OWNER/PRIVATE-REPO.git HEAD
+```
+
+Git can now use the helper for HTTPS clones, fetches, and pushes on `github.com`. Setup selects the only configured credential type, or lists the choices if more than one is configured. To select or switch types, run `gh-auth-cli setup-git --type installation` (or `user` or `oauth`). The helper doesn't start a login; if GitHub rejects the token, fix the login or app configuration and retry. SSH remotes are unchanged. GitHub App tokens need repository access and the relevant Contents permissions; OAuth App tokens need the appropriate scopes.
+
+By default, setup uses Git's global config. If you already include a machine-local Git config, write directly into it instead:
+
+```bash
+gh-auth-cli setup-git --git-config ~/.gitconfig.private
+```
+
+The specified file must already be loaded by Git's global config. Setup adds two GitHub-specific entries without storing the token. It refuses to overwrite an existing GitHub helper or install the entries before another applicable global helper. Use `gh-auth-cli setup-git --remove` to remove the entries without deleting any credentials; add `--git-config <file>` to target a specific file.
+
+For a manual setup (for example, in one repository's `.git/config`), add:
+
+```gitconfig
+[credential "https://github.com"]
+    helper =
+    helper = !gh-auth-cli git-credential --type=installation
+```
+
+The empty entry clears earlier helpers for GitHub. Avoid adding another helper such as `store` after this: Git can send approved credentials to every active helper. Use a remote without an embedded username unless it is `x-access-token` or the matching account for a user or OAuth App token. Don't share output from `git credential fill`; it prints the token.
 
 ## Logging
 

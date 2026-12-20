@@ -72,6 +72,7 @@ func TestInstallationCredentials(t *testing.T) {
 	}
 	check("", "x-access-token:"+installationToken+"\n", "", "token", "--type", "installation", "--format", "basic-auth")
 	check("", installationToken+"\n", "", "token", "--type", "installation", "--non-interactive")
+	check("protocol=https\nhost=github.com\n", "username=x-access-token\npassword="+installationToken+"\n\n", "", "git-credential", "--type", "installation", "get")
 	if requests != 1 {
 		t.Fatalf("mint requests = %d, want 1", requests)
 	}

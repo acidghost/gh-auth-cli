@@ -26,6 +26,8 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		newConfigureCommand(),
 		newLoginCommand(),
 		newTokenCommand(),
+		newSetupGitCommand(),
+		newGitCredentialCommand(),
 		newStatusCommand(),
 		newLogoutCommand(),
 		newVersionCommand(build),
