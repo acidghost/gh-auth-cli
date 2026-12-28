@@ -24,7 +24,7 @@ github.com/spf13/cobra
 # github.com/spf13/pflag v1.0.9
 ## explicit; go 1.12
 github.com/spf13/pflag
-# github.com/zalando/go-keyring v0.2.8
+# github.com/zalando/go-keyring v0.2.9
 ## explicit; go 1.18
 github.com/zalando/go-keyring
 github.com/zalando/go-keyring/internal/shellescape
